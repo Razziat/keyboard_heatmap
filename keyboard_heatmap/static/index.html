@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keyboard Heatmap</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Keyboard Heatmap</h1>
+        <p>Stats locales, heatmap QWERTY US et pistes de layout.</p>
+        <p id="collector-status" class="collector-status muted">Collector...</p>
+      </div>
+      <div class="actions">
+        <button id="refresh">Actualiser</button>
+        <button id="demo">Demo</button>
+        <button id="reset" class="danger">Reset</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="controls">
+        <div>
+          <h2>Filtrer</h2>
+          <div id="profile-filter" class="chips"></div>
+        </div>
+        <div>
+          <h2>Profil actif</h2>
+          <div id="active-profile" class="chips"></div>
+        </div>
+      </section>
+
+      <section class="metrics" aria-label="Resume">
+        <article>
+          <span>Frappes</span>
+          <strong id="total-events">0</strong>
+        </article>
+        <article>
+          <span>Touches</span>
+          <strong id="distinct-keys">0</strong>
+        </article>
+        <article>
+          <span>Caracteres</span>
+          <strong id="distinct-chars">0</strong>
+        </article>
+      </section>
+
+      <section class="heatmap-section">
+        <div class="section-heading">
+          <div>
+            <h2>Heatmap clavier</h2>
+            <p id="heatmap-caption">Blanc si inutilisee, bleu si peu utilisee, rouge si tres utilisee.</p>
+          </div>
+          <div class="segmented-control" aria-label="Mode heatmap">
+            <button id="mode-keys" class="active" type="button">Touches</button>
+            <button id="mode-zones" type="button">Zones</button>
+          </div>
+        </div>
+        <div id="keyboard-shell" class="keyboard-shell">
+          <canvas id="heatmap-canvas" class="heatmap-canvas" aria-hidden="true"></canvas>
+          <div id="keyboard" class="keyboard" aria-label="Heatmap clavier QWERTY US"></div>
+        </div>
+      </section>
+
+      <section class="insights">
+        <article>
+          <h2>Caracteres</h2>
+          <ul id="top-chars" class="ranked-list"></ul>
+        </article>
+        <article>
+          <h2>Combinaisons</h2>
+          <ul id="top-chords" class="ranked-list"></ul>
+        </article>
+        <article>
+          <div class="panel-heading">
+            <h2>Touche suivante N+1</h2>
+            <button id="clear-selection" class="link-button" type="button">Frequence globale</button>
+          </div>
+          <p id="transition-help" class="panel-help">Clique sur une touche pour voir les touches les plus probables juste apres.</p>
+          <ul id="next-keys" class="ranked-list"></ul>
+        </article>
+        <article>
+          <h2>Recommandations</h2>
+          <ul id="recommendations" class="ranked-list recommendations"></ul>
+        </article>
+      </section>
+
+      <p id="app-error" class="error" role="alert"></p>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
