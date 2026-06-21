@@ -87,6 +87,7 @@ def main() -> int:
             assert system_info["model"] == "HP ProBook Test"
             collector_status = request_json(f"{base_url}/api/collector-status")
             assert collector_status["system_info"]["keyboard_layout_id"] == "00000409"
+            assert collector_status["runtime"] in {"windows", "wsl", "linux"}
             request_json(f"{base_url}/api/demo-data", method="POST", payload={})
             stats = request_json(f"{base_url}/api/stats")
             assert stats["summary"]["total_events"] > 0
@@ -114,6 +115,32 @@ def main() -> int:
             assert [len(row) for row in layouts["custom"]["rows"]] == [13, 13, 11, 10]
             assert [len(row) for row in layouts["custom"]["shift_rows"]] == [13, 13, 11, 10]
             assert layouts["custom"]["estimated_wpm"] > 0
+            observed = request_json(f"{base_url}/api/layouts/observed")
+            assert observed["active"] == "00000409"
+            filtered_stats = request_json(f"{base_url}/api/stats?layout=00000409")
+            assert filtered_stats["summary"]["total_events"] == stats["summary"]["total_events"]
+
+            request_json(
+                f"{base_url}/api/events",
+                method="POST",
+                payload={
+                    "events": [
+                        {
+                            "timestamp": time.time(),
+                            "physical_code": "16",
+                            "scan_code": 16,
+                            "key_code": 65,
+                            "key_name": "A",
+                            "char": "a",
+                            "keyboard_layout_id": "040C040C",
+                        }
+                    ]
+                },
+            )
+            observed = request_json(f"{base_url}/api/layouts/observed")
+            assert observed["active"] == "040C040C"
+            current_layout = request_json(f"{base_url}/api/layouts/current")
+            assert current_layout["id"] == "azerty-fr"
         finally:
             process.terminate()
             try:

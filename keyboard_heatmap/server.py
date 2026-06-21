@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .collector_launcher import launch_windows_collector, stop_process
+from .collector_launcher import CollectorLaunch, detect_runtime, launch_collector, stop_process
 from .config import (
     DEFAULT_COLLECTOR_LOG_PATH,
     DEFAULT_DB_PATH,
@@ -25,11 +25,22 @@ from .storage import KeyboardStore
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+def is_french_layout(layout_id: str) -> bool:
+    value = layout_id.strip().lower()
+    return value.startswith("linux:fr") or (
+        len(value) == 8
+        and all(character in "0123456789abcdef" for character in value)
+        and value.endswith("040c")
+    )
+
+
 class HeatmapRequestHandler(BaseHTTPRequestHandler):
     store: KeyboardStore
     collector_enabled: bool = False
     collector_process: Any = None
     collector_log_path: Path = DEFAULT_COLLECTOR_LOG_PATH
+    collector_runtime: str = detect_runtime()
+    collector_kind: str = "disabled"
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stderr.write("[heatmap] " + format % args + "\n")
@@ -45,21 +56,32 @@ class HeatmapRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/system-info":
             self.send_json(self.store.get_system_info())
             return
+        if parsed.path == "/api/layouts/observed":
+            self.send_json(self.store.observed_layouts())
+            return
         if parsed.path == "/api/stats":
-            self.send_json(self.store.stats())
+            query = parse_qs(parsed.query)
+            layout = query.get("layout", ["all"])[0]
+            self.send_json(self.store.stats(layout=layout))
             return
         if parsed.path == "/api/transitions":
             query = parse_qs(parsed.query)
             from_key = query.get("from", [None])[0]
-            self.send_json(self.store.transitions(from_key=from_key))
+            layout = query.get("layout", ["all"])[0]
+            self.send_json(self.store.transitions(from_key=from_key, layout=layout))
             return
         if parsed.path == "/api/layout-recommendations":
-            self.send_json(self.store.layout_recommendations())
+            query = parse_qs(parsed.query)
+            layout = query.get("layout", ["active"])[0]
+            self.send_json(self.store.layout_recommendations(layout=layout))
             return
         if parsed.path == "/api/layouts/azerty":
             self.serve_file(LAYOUTS_DIR / "azerty.json", content_type="application/json")
             return
-        if parsed.path in {"/api/layouts/current", "/api/layouts/qwerty-us"}:
+        if parsed.path == "/api/layouts/current":
+            self.serve_file(self.current_layout_file(), content_type="application/json")
+            return
+        if parsed.path == "/api/layouts/qwerty-us":
             self.serve_file(LAYOUTS_DIR / "qwerty_us.json", content_type="application/json")
             return
         if parsed.path == "/":
@@ -119,14 +141,27 @@ class HeatmapRequestHandler(BaseHTTPRequestHandler):
         process = self.collector_process
         running = bool(process and process.poll() is None)
         exit_code = None if not process else process.poll()
+        active_layout = self.store.get_active_layout()
+        system_info = self.store.get_system_info()
+        if active_layout != "unknown":
+            system_info["keyboard_layout_id"] = active_layout
         return {
             "enabled": self.collector_enabled,
             "running": running,
             "pid": process.pid if process else None,
             "exit_code": exit_code,
-            "system_info": self.store.get_system_info(),
+            "runtime": self.collector_runtime,
+            "collector": self.collector_kind,
+            "active_layout": active_layout,
+            "system_info": system_info,
             "log_tail": self.read_collector_log_tail(),
         }
+
+    def current_layout_file(self) -> Path:
+        layout_id = self.store.get_active_layout()
+        return LAYOUTS_DIR / (
+            "azerty.json" if is_french_layout(layout_id) else "qwerty_us.json"
+        )
 
     def read_collector_log_tail(self) -> str:
         try:
@@ -164,7 +199,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-collector",
         action="store_true",
-        help="Do not try to launch the Windows keyboard collector.",
+        help="Do not launch the platform keyboard collector.",
     )
     return parser
 
@@ -179,18 +214,25 @@ def main(argv: list[str] | None = None) -> int:
     server = ThreadingHTTPServer((args.host, args.port), HeatmapRequestHandler)
     public_host = "localhost" if args.host in {"0.0.0.0", "::"} else args.host
     endpoint = f"http://{public_host}:{args.port}/api/events"
-    collector_process = None
+    collector_launch = CollectorLaunch(
+        process=None,
+        runtime=detect_runtime(),
+        collector="disabled",
+    )
 
     if not args.no_collector:
-        collector_process = launch_windows_collector(
+        collector_launch = launch_collector(
             endpoint=endpoint,
             project_root=PROJECT_ROOT,
             log_path=DEFAULT_COLLECTOR_LOG_PATH,
         )
+    collector_process = collector_launch.process
 
     HeatmapRequestHandler.collector_enabled = not args.no_collector
     HeatmapRequestHandler.collector_process = collector_process
     HeatmapRequestHandler.collector_log_path = DEFAULT_COLLECTOR_LOG_PATH
+    HeatmapRequestHandler.collector_runtime = collector_launch.runtime
+    HeatmapRequestHandler.collector_kind = collector_launch.collector
 
     def request_stop(_signum: int, _frame: object) -> None:
         raise KeyboardInterrupt
@@ -200,7 +242,10 @@ def main(argv: list[str] | None = None) -> int:
     url = f"http://{public_host}:{args.port}"
     print(f"Keyboard Heatmap running at {url}")
     if collector_process:
-        print("Windows collector started from WSL.")
+        print(
+            f"{collector_launch.collector.capitalize()} collector started "
+            f"for {collector_launch.runtime}."
+        )
     elif not args.no_collector:
         print("Windows collector not started. UI/API still running.")
     try:

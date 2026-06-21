@@ -95,6 +95,7 @@ class KeyboardStore:
                     char TEXT NOT NULL,
                     modifiers TEXT NOT NULL,
                     chord TEXT NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
                     count INTEGER NOT NULL,
                     PRIMARY KEY (
                         bucket_start,
@@ -103,7 +104,8 @@ class KeyboardStore:
                         key_code,
                         char,
                         modifiers,
-                        chord
+                        chord,
+                        keyboard_layout_id
                     )
                 )
                 """
@@ -122,11 +124,13 @@ class KeyboardStore:
                     from_key_name TEXT NOT NULL,
                     to_physical_code TEXT NOT NULL,
                     to_key_name TEXT NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
                     count INTEGER NOT NULL,
                     PRIMARY KEY (
                         profile,
                         from_physical_code,
-                        to_physical_code
+                        to_physical_code,
+                        keyboard_layout_id
                     )
                 )
                 """
@@ -154,7 +158,8 @@ class KeyboardStore:
                     total_interval_ms REAL NOT NULL,
                     min_interval_ms REAL NOT NULL,
                     max_interval_ms REAL NOT NULL,
-                    PRIMARY KEY (from_physical_code, to_physical_code)
+                    keyboard_layout_id TEXT NOT NULL,
+                    PRIMARY KEY (from_physical_code, to_physical_code, keyboard_layout_id)
                 )
                 """
             )
@@ -166,10 +171,12 @@ class KeyboardStore:
                     context_physical_code TEXT NOT NULL,
                     count INTEGER NOT NULL,
                     total_delay_ms REAL NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
                     PRIMARY KEY (
                         wrong_physical_code,
                         corrected_physical_code,
-                        context_physical_code
+                        context_physical_code,
+                        keyboard_layout_id
                     )
                 )
                 """
@@ -180,6 +187,185 @@ class KeyboardStore:
                 ON key_corrections(wrong_physical_code, count DESC)
                 """
             )
+            self._ensure_layout_schema(connection)
+
+    def _ensure_layout_schema(self, connection: sqlite3.Connection) -> None:
+        def columns(table: str) -> set[str]:
+            return {
+                str(row["name"])
+                for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+
+        if "keyboard_layout_id" not in columns("key_counts"):
+            connection.execute("DROP INDEX IF EXISTS idx_key_counts_profile")
+            connection.execute("ALTER TABLE key_counts RENAME TO key_counts_legacy_layout")
+            connection.execute(
+                """
+                CREATE TABLE key_counts (
+                    bucket_start TEXT NOT NULL,
+                    profile TEXT NOT NULL,
+                    physical_code TEXT NOT NULL,
+                    scan_code INTEGER NOT NULL,
+                    key_code INTEGER NOT NULL,
+                    key_name TEXT NOT NULL,
+                    char TEXT NOT NULL,
+                    modifiers TEXT NOT NULL,
+                    chord TEXT NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
+                    count INTEGER NOT NULL,
+                    PRIMARY KEY (
+                        bucket_start,
+                        profile,
+                        physical_code,
+                        key_code,
+                        char,
+                        modifiers,
+                        chord,
+                        keyboard_layout_id
+                    )
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO key_counts (
+                    bucket_start, profile, physical_code, scan_code, key_code,
+                    key_name, char, modifiers, chord, keyboard_layout_id, count
+                )
+                SELECT
+                    bucket_start, profile, physical_code, scan_code, key_code,
+                    key_name, char, modifiers, chord, 'unknown', count
+                FROM key_counts_legacy_layout
+                """
+            )
+            connection.execute("DROP TABLE key_counts_legacy_layout")
+
+        if "keyboard_layout_id" not in columns("key_transitions"):
+            connection.execute("DROP INDEX IF EXISTS idx_key_transitions_from")
+            connection.execute("ALTER TABLE key_transitions RENAME TO key_transitions_legacy_layout")
+            connection.execute(
+                """
+                CREATE TABLE key_transitions (
+                    profile TEXT NOT NULL,
+                    from_physical_code TEXT NOT NULL,
+                    from_key_name TEXT NOT NULL,
+                    to_physical_code TEXT NOT NULL,
+                    to_key_name TEXT NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
+                    count INTEGER NOT NULL,
+                    PRIMARY KEY (
+                        profile,
+                        from_physical_code,
+                        to_physical_code,
+                        keyboard_layout_id
+                    )
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO key_transitions (
+                    profile, from_physical_code, from_key_name,
+                    to_physical_code, to_key_name, keyboard_layout_id, count
+                )
+                SELECT
+                    profile, from_physical_code, from_key_name,
+                    to_physical_code, to_key_name, 'unknown', count
+                FROM key_transitions_legacy_layout
+                """
+            )
+            connection.execute("DROP TABLE key_transitions_legacy_layout")
+
+        if "keyboard_layout_id" not in columns("transition_timings"):
+            connection.execute("ALTER TABLE transition_timings RENAME TO transition_timings_legacy_layout")
+            connection.execute(
+                """
+                CREATE TABLE transition_timings (
+                    from_physical_code TEXT NOT NULL,
+                    to_physical_code TEXT NOT NULL,
+                    count INTEGER NOT NULL,
+                    total_interval_ms REAL NOT NULL,
+                    min_interval_ms REAL NOT NULL,
+                    max_interval_ms REAL NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
+                    PRIMARY KEY (from_physical_code, to_physical_code, keyboard_layout_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO transition_timings (
+                    from_physical_code, to_physical_code, count,
+                    total_interval_ms, min_interval_ms, max_interval_ms,
+                    keyboard_layout_id
+                )
+                SELECT
+                    from_physical_code, to_physical_code, count,
+                    total_interval_ms, min_interval_ms, max_interval_ms,
+                    'unknown'
+                FROM transition_timings_legacy_layout
+                """
+            )
+            connection.execute("DROP TABLE transition_timings_legacy_layout")
+
+        if "keyboard_layout_id" not in columns("key_corrections"):
+            connection.execute("DROP INDEX IF EXISTS idx_key_corrections_wrong")
+            connection.execute("ALTER TABLE key_corrections RENAME TO key_corrections_legacy_layout")
+            connection.execute(
+                """
+                CREATE TABLE key_corrections (
+                    wrong_physical_code TEXT NOT NULL,
+                    corrected_physical_code TEXT NOT NULL,
+                    context_physical_code TEXT NOT NULL,
+                    count INTEGER NOT NULL,
+                    total_delay_ms REAL NOT NULL,
+                    keyboard_layout_id TEXT NOT NULL,
+                    PRIMARY KEY (
+                        wrong_physical_code,
+                        corrected_physical_code,
+                        context_physical_code,
+                        keyboard_layout_id
+                    )
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO key_corrections (
+                    wrong_physical_code, corrected_physical_code,
+                    context_physical_code, count, total_delay_ms,
+                    keyboard_layout_id
+                )
+                SELECT
+                    wrong_physical_code, corrected_physical_code,
+                    context_physical_code, count, total_delay_ms,
+                    'unknown'
+                FROM key_corrections_legacy_layout
+                """
+            )
+            connection.execute("DROP TABLE key_corrections_legacy_layout")
+
+        connection.execute("DROP INDEX IF EXISTS idx_key_counts_profile")
+        connection.execute("DROP INDEX IF EXISTS idx_key_transitions_from")
+        connection.execute("DROP INDEX IF EXISTS idx_key_corrections_wrong")
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_key_counts_profile
+            ON key_counts(profile, keyboard_layout_id, bucket_start)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_key_transitions_from
+            ON key_transitions(profile, keyboard_layout_id, from_physical_code, count DESC)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_key_corrections_wrong
+            ON key_corrections(keyboard_layout_id, wrong_physical_code, count DESC)
+            """
+        )
 
     def get_system_info(self) -> dict[str, Any]:
         with self.connect() as connection:
@@ -194,6 +380,44 @@ class KeyboardStore:
             return {}
         return value if isinstance(value, dict) else {}
 
+    def get_active_layout(self) -> str:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key = 'active_keyboard_layout'"
+            ).fetchone()
+        if row and row["value"]:
+            return str(row["value"])
+        return str(self.get_system_info().get("keyboard_layout_id") or "unknown")
+
+    def observed_layouts(self) -> dict[str, Any]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT keyboard_layout_id AS id, SUM(count) AS total
+                FROM key_counts
+                GROUP BY keyboard_layout_id
+                ORDER BY total DESC
+                """
+            ).fetchall()
+        return {
+            "active": self.get_active_layout(),
+            "layouts": [dict(row) for row in rows],
+        }
+
+    def _resolve_layout_filter(
+        self,
+        connection: sqlite3.Connection,
+        requested: str,
+    ) -> tuple[str | None, bool]:
+        if requested in {"", "all"}:
+            return None, False
+        resolved = self.get_active_layout() if requested == "active" else requested
+        exists = connection.execute(
+            "SELECT 1 FROM key_counts WHERE keyboard_layout_id = ? LIMIT 1",
+            (resolved,),
+        ).fetchone()
+        return (resolved, False) if exists else (None, True)
+
     def set_system_info(self, value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             return {}
@@ -203,6 +427,8 @@ class KeyboardStore:
             "family",
             "sku",
             "keyboard_layout_id",
+            "platform",
+            "display_server",
             "source",
         )
         normalized = {}
@@ -252,9 +478,10 @@ class KeyboardStore:
                         char,
                         modifiers,
                         chord,
+                        keyboard_layout_id,
                         count
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (
                         bucket_start,
                         profile,
@@ -262,7 +489,8 @@ class KeyboardStore:
                         key_code,
                         char,
                         modifiers,
-                        chord
+                        chord,
+                        keyboard_layout_id
                     )
                     DO UPDATE SET count = count + excluded.count
                     """,
@@ -277,13 +505,15 @@ class KeyboardStore:
                             from_key_name,
                             to_physical_code,
                             to_key_name,
+                            keyboard_layout_id,
                             count
                         )
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT (
                             profile,
                             from_physical_code,
-                            to_physical_code
+                            to_physical_code,
+                            keyboard_layout_id
                         )
                         DO UPDATE SET
                             from_key_name = excluded.from_key_name,
@@ -302,9 +532,10 @@ class KeyboardStore:
                             total_interval_ms,
                             min_interval_ms,
                             max_interval_ms
+                            , keyboard_layout_id
                         )
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT (from_physical_code, to_physical_code)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (from_physical_code, to_physical_code, keyboard_layout_id)
                         DO UPDATE SET
                             count = count + excluded.count,
                             total_interval_ms = total_interval_ms + excluded.total_interval_ms,
@@ -321,19 +552,31 @@ class KeyboardStore:
                             corrected_physical_code,
                             context_physical_code,
                             count,
-                            total_delay_ms
+                            total_delay_ms,
+                            keyboard_layout_id
                         )
-                        VALUES (?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         ON CONFLICT (
                             wrong_physical_code,
                             corrected_physical_code,
-                            context_physical_code
+                            context_physical_code,
+                            keyboard_layout_id
                         )
                         DO UPDATE SET
                             count = count + excluded.count,
                             total_delay_ms = total_delay_ms + excluded.total_delay_ms
                         """,
                         correction_rows,
+                    )
+                latest_layout = normalized_events[-1]["keyboard_layout_id"]
+                if latest_layout != "unknown":
+                    connection.execute(
+                        """
+                        INSERT INTO settings(key, value)
+                        VALUES ('active_keyboard_layout', ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                        """,
+                        (latest_layout,),
                     )
         return len(rows)
 
@@ -357,6 +600,7 @@ class KeyboardStore:
         modifier_text = "+".join(modifiers)
         chord = clean_text(event.get("chord") or build_chord(modifiers, char, key_name), 48)
         physical_code = build_physical_code(event, scan_code)
+        keyboard_layout_id = clean_text(event.get("keyboard_layout_id"), 80).strip() or "unknown"
         timestamp = timestamp_value(event.get("timestamp"))
 
         return {
@@ -369,6 +613,7 @@ class KeyboardStore:
             "char": char,
             "modifiers": modifier_text,
             "chord": chord,
+            "keyboard_layout_id": keyboard_layout_id,
             "count": count,
             "timestamp": timestamp,
         }
@@ -384,6 +629,7 @@ class KeyboardStore:
             event["char"],
             event["modifiers"],
             event["chord"],
+            event["keyboard_layout_id"],
             event["count"],
         )
 
@@ -407,6 +653,7 @@ class KeyboardStore:
                         previous["key_name"],
                         event["physical_code"],
                         event["key_name"],
+                        event["keyboard_layout_id"],
                         1,
                     )
                 )
@@ -418,6 +665,7 @@ class KeyboardStore:
                         interval_ms,
                         interval_ms,
                         interval_ms,
+                        event["keyboard_layout_id"],
                     )
                 )
 
@@ -431,6 +679,7 @@ class KeyboardStore:
                 if (
                     previous
                     and self._is_correction_key(previous)
+                    and previous["keyboard_layout_id"] == event["keyboard_layout_id"]
                     and event["timestamp"] - previous["timestamp"] <= CORRECTION_MAX_GAP_SECONDS
                 ):
                     pending_correction = {
@@ -438,7 +687,12 @@ class KeyboardStore:
                         "context": event_before_previous,
                         "backspace_timestamp": event["timestamp"],
                     }
-            elif pending_correction and self._is_correction_key(event):
+            elif (
+                pending_correction
+                and self._is_correction_key(event)
+                and pending_correction["wrong"]["keyboard_layout_id"]
+                == event["keyboard_layout_id"]
+            ):
                 delay = event["timestamp"] - pending_correction["backspace_timestamp"]
                 if 0 <= delay <= CORRECTION_MAX_GAP_SECONDS:
                     wrong = pending_correction["wrong"]
@@ -450,6 +704,7 @@ class KeyboardStore:
                             context["physical_code"] if context else "",
                             1,
                             max(0.0, (event["timestamp"] - wrong["timestamp"]) * 1000),
+                            event["keyboard_layout_id"],
                         )
                     )
                 pending_correction = None
@@ -466,6 +721,8 @@ class KeyboardStore:
     def _can_transition(self, previous: dict[str, Any], event: dict[str, Any]) -> bool:
         if previous["count"] != 1 or event["count"] != 1:
             return False
+        if previous["keyboard_layout_id"] != event["keyboard_layout_id"]:
+            return False
         gap = event["timestamp"] - previous["timestamp"]
         return 0 <= gap <= TRANSITION_MAX_GAP_SECONDS
 
@@ -480,10 +737,11 @@ class KeyboardStore:
             return False
         return bool(event["char"]) and event["key_name"] not in MODIFIER_KEY_NAMES
 
-    def stats(self) -> dict[str, Any]:
-        where = ""
-        params: tuple[Any, ...] = ()
+    def stats(self, layout: str = "all") -> dict[str, Any]:
         with self.connect() as connection:
+            resolved_layout, fallback = self._resolve_layout_filter(connection, layout)
+            where = "WHERE keyboard_layout_id = ?" if resolved_layout else ""
+            params: tuple[Any, ...] = (resolved_layout,) if resolved_layout else ()
             summary = connection.execute(
                 f"""
                 SELECT
@@ -559,6 +817,9 @@ class KeyboardStore:
         recommendations = self._recommendations(expensive_rows, key_usage)
 
         return {
+            "layout": resolved_layout or "all",
+            "layout_fallback": fallback,
+            "active_layout": self.get_active_layout(),
             "summary": dict(summary),
             "transition_summary": dict(transition_summary),
             "keys": key_usage,
@@ -608,29 +869,36 @@ class KeyboardStore:
             connection.execute("DELETE FROM key_transitions")
             connection.execute("DELETE FROM transition_timings")
             connection.execute("DELETE FROM key_corrections")
+            connection.execute("DELETE FROM settings WHERE key = 'active_keyboard_layout'")
         self._last_event = None
         self._event_before_last = None
         self._pending_correction = None
 
-    def layout_recommendations(self) -> dict[str, Any]:
+    def layout_recommendations(self, layout: str = "active") -> dict[str, Any]:
         with self.connect() as connection:
+            resolved_layout, fallback = self._resolve_layout_filter(connection, layout)
+            where = "WHERE keyboard_layout_id = ?" if resolved_layout else ""
+            params: tuple[Any, ...] = (resolved_layout,) if resolved_layout else ()
             character_rows = connection.execute(
-                """
+                f"""
                 SELECT physical_code, char, modifiers, SUM(count) AS total
                 FROM key_counts
-                WHERE char <> ''
+                {where} {"AND" if where else "WHERE"} char <> ''
                 GROUP BY physical_code, char, modifiers
-                """
+                """,
+                params,
             ).fetchall()
             transition_rows = connection.execute(
-                """
+                f"""
                 SELECT from_physical_code, to_physical_code, SUM(count) AS total
                 FROM key_transitions
+                {where}
                 GROUP BY from_physical_code, to_physical_code
-                """
+                """,
+                params,
             ).fetchall()
             timing_rows = connection.execute(
-                """
+                f"""
                 SELECT
                     from_physical_code,
                     to_physical_code,
@@ -639,10 +907,12 @@ class KeyboardStore:
                     min_interval_ms,
                     max_interval_ms
                 FROM transition_timings
-                """
+                {where}
+                """,
+                params,
             ).fetchall()
             correction_rows = connection.execute(
-                """
+                f"""
                 SELECT
                     wrong_physical_code,
                     corrected_physical_code,
@@ -650,26 +920,39 @@ class KeyboardStore:
                     count,
                     total_delay_ms
                 FROM key_corrections
-                """
+                {where}
+                """,
+                params,
             ).fetchall()
             key_usage_rows = connection.execute(
-                """
+                f"""
                 SELECT physical_code, SUM(count) AS total
                 FROM key_counts
+                {where}
                 GROUP BY physical_code
-                """
+                """,
+                params,
             ).fetchall()
-        return recommend_layouts(
+        result = recommend_layouts(
             [dict(row) for row in character_rows],
             [dict(row) for row in transition_rows],
             [dict(row) for row in timing_rows],
             [dict(row) for row in correction_rows],
             [dict(row) for row in key_usage_rows],
         )
+        result["layout"] = resolved_layout or "all"
+        result["layout_fallback"] = fallback
+        result["active_layout"] = self.get_active_layout()
+        return result
 
-    def transitions(self, from_key: str | None = None) -> dict[str, Any]:
+    def transitions(self, from_key: str | None = None, layout: str = "all") -> dict[str, Any]:
         clauses = []
         params: list[Any] = []
+        with self.connect() as connection:
+            resolved_layout, fallback = self._resolve_layout_filter(connection, layout)
+        if resolved_layout:
+            clauses.append("keyboard_layout_id = ?")
+            params.append(resolved_layout)
         if from_key:
             clauses.append("from_physical_code = ?")
             params.append(from_key)
@@ -677,6 +960,9 @@ class KeyboardStore:
         with self.connect() as connection:
             total_clauses = []
             total_params: list[Any] = []
+            if resolved_layout:
+                total_clauses.append("keyboard_layout_id = ?")
+                total_params.append(resolved_layout)
             if from_key:
                 total_clauses.append("from_physical_code = ?")
                 total_params.append(from_key)
@@ -715,10 +1001,11 @@ class KeyboardStore:
                     MAX(to_key_name) AS to_key_name,
                     SUM(count) AS total
                 FROM key_transitions
+                {"WHERE keyboard_layout_id = ?" if resolved_layout else ""}
                 GROUP BY from_physical_code, to_physical_code
                 ORDER BY from_physical_code ASC, total DESC
                 """,
-                (),
+                (resolved_layout,) if resolved_layout else (),
             ).fetchall()
             from_rows = connection.execute(
                 f"""
@@ -744,6 +1031,9 @@ class KeyboardStore:
         by_from = self._transitions_by_from(all_rows, totals_by_from, limit=5)
 
         return {
+            "layout": resolved_layout or "all",
+            "layout_fallback": fallback,
+            "active_layout": self.get_active_layout(),
             "from_key": from_key,
             "transitions": transitions,
             "from_keys": [dict(row) for row in from_rows],
@@ -802,7 +1092,7 @@ class KeyboardStore:
     def seed_demo_data(self) -> None:
         now = time.time()
         demo_events = [
-            {"physical_code": "43", "scan_code": 43, "key_code": 220, "key_name": "OEM_5", "char": "\\", "modifiers": [], "count": 180, "timestamp": now},
+            {"physical_code": "43", "scan_code": 43, "key_code": 220, "key_name": "OEM_5", "char": "\\", "modifiers": [], "count": 180, "timestamp": now, "keyboard_layout_id": "00000409"},
             {"physical_code": "26", "scan_code": 26, "key_code": 219, "key_name": "OEM_4", "char": "{", "modifiers": ["Shift"], "count": 120, "timestamp": now},
             {"physical_code": "27", "scan_code": 27, "key_code": 221, "key_name": "OEM_6", "char": "}", "modifiers": ["Shift"], "count": 115, "timestamp": now},
             {"physical_code": "12", "scan_code": 12, "key_code": 189, "key_name": "OEM_MINUS", "char": "_", "modifiers": ["Shift"], "count": 90, "timestamp": now},
@@ -817,24 +1107,26 @@ class KeyboardStore:
             {"physical_code": "16", "scan_code": 16, "key_code": 65, "key_name": "A", "char": "a", "modifiers": [], "count": 340, "timestamp": now},
             {"physical_code": "57", "scan_code": 57, "key_code": 32, "key_name": "Space", "char": " ", "modifiers": [], "count": 900, "timestamp": now},
         ]
+        for event in demo_events:
+            event.setdefault("keyboard_layout_id", "00000409")
         self.record_events(demo_events)
         self.seed_demo_transitions()
         self.seed_demo_learning_data()
 
     def seed_demo_transitions(self) -> None:
         demo_transitions = [
-            ("default", "57", "Space", "20", "T", 310),
-            ("default", "57", "Space", "18", "E", 96),
-            ("default", "57", "Space", "30", "A", 212),
-            ("default", "20", "T", "35", "H", 86),
-            ("default", "20", "T", "18", "E", 52),
-            ("default", "18", "E", "57", "Space", 405),
-            ("default", "18", "E", "19", "R", 60),
-            ("default", "18", "E", "32", "D", 42),
-            ("default", "26", "OEM_4", "28", "Enter", 34),
-            ("default", "26", "OEM_4", "18", "E", 28),
-            ("default", "43", "OEM_5", "49", "N", 40),
-            ("default", "30", "A", "31", "S", 90),
+            ("default", "57", "Space", "20", "T", "00000409", 310),
+            ("default", "57", "Space", "18", "E", "00000409", 96),
+            ("default", "57", "Space", "30", "A", "00000409", 212),
+            ("default", "20", "T", "35", "H", "00000409", 86),
+            ("default", "20", "T", "18", "E", "00000409", 52),
+            ("default", "18", "E", "57", "Space", "00000409", 405),
+            ("default", "18", "E", "19", "R", "00000409", 60),
+            ("default", "18", "E", "32", "D", "00000409", 42),
+            ("default", "26", "OEM_4", "28", "Enter", "00000409", 34),
+            ("default", "26", "OEM_4", "18", "E", "00000409", 28),
+            ("default", "43", "OEM_5", "49", "N", "00000409", 40),
+            ("default", "30", "A", "31", "S", "00000409", 90),
         ]
         with self.connect() as connection:
             connection.executemany(
@@ -845,13 +1137,15 @@ class KeyboardStore:
                     from_key_name,
                     to_physical_code,
                     to_key_name,
+                    keyboard_layout_id,
                     count
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (
                     profile,
                     from_physical_code,
-                    to_physical_code
+                    to_physical_code,
+                    keyboard_layout_id
                 )
                 DO UPDATE SET
                     from_key_name = excluded.from_key_name,
@@ -863,7 +1157,7 @@ class KeyboardStore:
 
     def seed_demo_learning_data(self) -> None:
         timing_rows = [
-            ("18", "30", 180, 32400.0, 92.0, 410.0),
+            ("18", "30", 180, 32400.0, 92.0, 410.0, "00000409"),
             ("30", "18", 165, 30525.0, 88.0, 430.0),
             ("18", "24", 140, 28700.0, 96.0, 510.0),
             ("24", "18", 132, 27720.0, 94.0, 490.0),
@@ -876,8 +1170,12 @@ class KeyboardStore:
             ("12", "18", 74, 21460.0, 130.0, 780.0),
             ("27", "18", 72, 20160.0, 124.0, 740.0),
         ]
+        timing_rows = [
+            (*row, "00000409") if len(row) == 6 else row
+            for row in timing_rows
+        ]
         correction_rows = [
-            ("18", "30", "57", 32, 12160.0),
+            ("18", "30", "57", 32, 12160.0, "00000409"),
             ("30", "18", "57", 29, 11310.0),
             ("24", "18", "57", 26, 10920.0),
             ("16", "18", "57", 22, 9680.0),
@@ -887,6 +1185,10 @@ class KeyboardStore:
             ("39", "43", "18", 39, 20280.0),
             ("12", "39", "18", 31, 18290.0),
             ("18", "24", "30", 27, 11340.0),
+        ]
+        correction_rows = [
+            (*row, "00000409") if len(row) == 5 else row
+            for row in correction_rows
         ]
         with self.connect() as connection:
             connection.executemany(
@@ -898,9 +1200,10 @@ class KeyboardStore:
                     total_interval_ms,
                     min_interval_ms,
                     max_interval_ms
+                    , keyboard_layout_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT (from_physical_code, to_physical_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (from_physical_code, to_physical_code, keyboard_layout_id)
                 DO UPDATE SET
                     count = count + excluded.count,
                     total_interval_ms = total_interval_ms + excluded.total_interval_ms,
@@ -916,13 +1219,15 @@ class KeyboardStore:
                     corrected_physical_code,
                     context_physical_code,
                     count,
-                    total_delay_ms
+                    total_delay_ms,
+                    keyboard_layout_id
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (
                     wrong_physical_code,
                     corrected_physical_code,
-                    context_physical_code
+                    context_physical_code,
+                    keyboard_layout_id
                 )
                 DO UPDATE SET
                     count = count + excluded.count,

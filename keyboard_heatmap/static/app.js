@@ -3,6 +3,8 @@ const state = {
   stats: null,
   transitions: null,
   layoutRecommendations: null,
+  layoutFilter: "active",
+  activeLayout: "unknown",
   heatmapMode: "keys",
   selectedKey: null,
   transitionDetailed: false,
@@ -109,6 +111,8 @@ const zoneHeatStops = [
 const keyboardLayoutLabels = {
   "00000409": "Anglais (Etats-Unis)",
   "0000040C": "Francais (France)",
+  "linux:us": "Anglais (Etats-Unis)",
+  "linux:fr": "Francais (France)",
 };
 
 const handZones = [
@@ -139,9 +143,14 @@ async function api(path, options = {}) {
 }
 
 async function init() {
-  const layout = await api("/api/layouts/current");
+  const [layout, observed] = await Promise.all([
+    api("/api/layouts/current"),
+    api("/api/layouts/observed"),
+  ]);
   state.layout = layout;
+  state.activeLayout = observed.active || "unknown";
   bindInterface();
+  renderActiveLayout();
 
   const query = new URLSearchParams(window.location.search);
   const requestedKey = query.get("key");
@@ -176,7 +185,9 @@ async function refresh() {
   state.refreshing = true;
   byId("refresh").classList.add("loading");
   try {
-    const stats = await api("/api/stats");
+    await refreshObservedLayouts();
+    const layoutParam = encodeURIComponent(state.layoutFilter);
+    const stats = await api(`/api/stats?layout=${layoutParam}`);
     state.stats = stats;
     await refreshTransitions();
     renderSummary();
@@ -194,15 +205,16 @@ async function refresh() {
 }
 
 async function refreshTransitions() {
+  const layoutParam = encodeURIComponent(state.layoutFilter);
   if (!state.transitionDetailed) {
-    state.transitions = await api("/api/transitions");
+    state.transitions = await api(`/api/transitions?layout=${layoutParam}`);
     state.selectedKey = null;
     return;
   }
 
   if (state.selectedKey) {
     state.transitions = await api(
-      `/api/transitions?from=${encodeURIComponent(state.selectedKey)}`,
+      `/api/transitions?layout=${layoutParam}&from=${encodeURIComponent(state.selectedKey)}`,
     );
     return;
   }
@@ -217,10 +229,15 @@ async function renderCollectorStatus() {
   try {
     const collector = await api("/api/collector-status");
     renderSystemInfo(collector.system_info);
+    if (collector.active_layout && collector.active_layout !== state.activeLayout) {
+      state.activeLayout = collector.active_layout;
+      renderActiveLayout();
+    }
     if (!collector.enabled) {
       status.textContent = "Collector desactive";
     } else if (collector.running) {
-      status.textContent = "Collecte locale active";
+      const runtime = collector.runtime === "wsl" ? "Windows via WSL" : collector.runtime;
+      status.textContent = `Collecte ${runtime} active`;
       dot.classList.add("ok");
     } else {
       const detail = collector.exit_code === null ? "" : ` (code ${collector.exit_code})`;
@@ -235,7 +252,7 @@ async function renderCollectorStatus() {
 
 function renderSystemInfo(info) {
   const target = byId("system-info");
-  if (!info || (!info.manufacturer && !info.model)) {
+  if (!info || Object.keys(info).length === 0) {
     target.textContent = "Materiel en attente de detection...";
     return;
   }
@@ -245,9 +262,48 @@ function renderSystemInfo(info) {
   const device = model.toLowerCase().startsWith(manufacturer.toLowerCase())
     ? model
     : [manufacturer, model].filter(Boolean).join(" ");
-  const layout = keyboardLayoutLabels[info.keyboard_layout_id] || info.keyboard_layout_id;
-  const layoutDetail = layout ? ` | Clavier Windows : ${layout}` : "";
-  target.textContent = `${device}${layoutDetail}`;
+  const layout = layoutDisplayName(info.keyboard_layout_id);
+  const layoutDetail = layout ? ` | Clavier : ${layout}` : "";
+  target.textContent = [device, info.platform, layoutDetail.replace(/^ \| /, "")]
+    .filter(Boolean)
+    .join(" | ");
+}
+
+async function refreshObservedLayouts() {
+  const observed = await api("/api/layouts/observed");
+  const previousActive = state.activeLayout;
+  state.activeLayout = observed.active || "unknown";
+  renderActiveLayout();
+  if (previousActive !== state.activeLayout && state.layoutFilter === "active") {
+    state.layout = await api("/api/layouts/current");
+    state.selectedKey = null;
+    state.transitionDetailed = false;
+  }
+}
+
+function renderActiveLayout() {
+  byId("active-layout-badge").textContent = layoutDisplayName(state.activeLayout);
+}
+
+function layoutDisplayName(layoutId) {
+  if (!layoutId || layoutId === "unknown") {
+    return "Disposition inconnue";
+  }
+  if (keyboardLayoutLabels[layoutId]) {
+    return keyboardLayoutLabels[layoutId];
+  }
+  const windowsId = layoutId.toLowerCase();
+  if (/^[0-9a-f]{8}$/.test(windowsId)) {
+    if (windowsId.endsWith("0409")) return "Anglais (Etats-Unis)";
+    if (windowsId.endsWith("040c")) return "Francais (France)";
+  }
+  if (layoutId.startsWith("linux:")) {
+    const value = layoutId.slice(6);
+    if (value.startsWith("us") || value.startsWith("english")) return "Anglais (Etats-Unis)";
+    if (value.startsWith("fr") || value.startsWith("french")) return "Francais (France)";
+    return value.replaceAll("-", " ");
+  }
+  return layoutId;
 }
 
 function renderLastUpdated() {
@@ -280,6 +336,7 @@ function renderSummary() {
 function renderKeyboard() {
   const keyboard = byId("keyboard");
   keyboard.innerHTML = "";
+  keyboard.setAttribute("aria-label", `Heatmap clavier ${state.layout.name || state.layout.id}`);
   const heat = currentHeatValues();
   byId("keyboard-shell").classList.toggle("zone-mode", state.heatmapMode === "zones");
 
@@ -484,7 +541,8 @@ async function refreshLayoutRecommendations() {
   button.disabled = true;
   status.textContent = "Calcul local des dispositions...";
   try {
-    state.layoutRecommendations = await api("/api/layout-recommendations");
+    const layoutParam = encodeURIComponent(state.layoutFilter);
+    state.layoutRecommendations = await api(`/api/layout-recommendations?layout=${layoutParam}`);
     renderLayoutRecommendations();
   } catch (error) {
     status.textContent = `Calcul indisponible : ${error.message}`;

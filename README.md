@@ -4,9 +4,10 @@ Keyboard Heatmap is a local-first application that analyzes how you use your
 keyboard. It displays key usage as a heatmap, learns which keys tend to follow
 each other, and recommends layouts designed around your own typing habits.
 
-The application runs locally from WSL. The keyboard collector runs on Windows,
-while the web server, SQLite database, statistics, and machine learning models
-run inside the project.
+The application runs on native Windows, WSL, and desktop Linux. At startup it
+detects the current platform and launches the appropriate keyboard collector.
+The web server, SQLite database, statistics, and machine learning models remain
+inside the project.
 
 ## Features
 
@@ -24,6 +25,8 @@ run inside the project.
   ```
 
 - Automatic Windows keyboard layout and laptop model detection when available.
+- Automatic active-layout detection on Windows and Linux.
+- Separate statistics and recommendations for each observed keyboard layout.
 - Responsive desktop and mobile interface.
 
 ## Privacy
@@ -36,15 +39,16 @@ counts, transition timings, and correction statistics in SQLite.
 
 Everything remains on your machine. No external API or cloud model is used.
 
-## Requirements
+## Supported Environments
 
-- Windows 10 or Windows 11.
-- WSL with Python 3 and `make` installed.
-- Python installed on Windows as `python.exe` or `py.exe` for automatic keyboard
-  collection.
+| Environment | Server command | Collector |
+| --- | --- | --- |
+| Windows PowerShell | `python -m keyboard_heatmap` | Native Windows hook |
+| WSL | `make dev` | Windows hook through `python.exe` or `py.exe` |
+| Desktop Linux | `make dev` | Linux `pynput` collector |
 
-The web interface can still run without Windows Python, but live keyboard
-events will not be collected.
+Python 3 is required in the environment running the server. WSL also requires
+Python installed on Windows for automatic keyboard collection.
 
 ## Run From WSL
 
@@ -70,13 +74,43 @@ http://localhost:8765
 
 1. Starts the local Python server.
 2. Creates or migrates the SQLite database.
-3. Launches the Windows keyboard collector when available.
+3. Detects Windows, WSL, or Linux and launches the matching collector.
 4. Collects key frequencies, transitions, timings, and corrections.
 5. Trains the local speed and error models.
 6. Recalculates layout recommendations when the interface opens and every
    60 seconds.
 
 Stop the application with `Ctrl+C`.
+
+## Run From Windows PowerShell
+
+Open PowerShell in the repository and run:
+
+```powershell
+python -m keyboard_heatmap
+```
+
+Then open `http://localhost:8765`. The server launches the Windows collector
+with the same Python interpreter.
+
+## Run On Linux
+
+Install the Linux collector dependency once:
+
+```bash
+make install-linux
+```
+
+Then start the application:
+
+```bash
+make dev
+```
+
+The Linux collector supports X11 directly. Wayland compositors can restrict
+global keyboard capture; when that happens, use an X11 session or configure the
+input permissions supported by your compositor. Active XKB layouts are detected
+through `xkb-switch`, Sway, `setxkbmap`, or XKB environment variables.
 
 ## Run Without The Collector
 
@@ -125,6 +159,7 @@ keyboard_heatmap/
     static/                 # HTML, CSS, and JavaScript interface
   collectors/
     windows_collector.py    # Windows low-level keyboard hook
+    linux_collector.py      # Linux pynput collector and XKB detection
   layouts/
     qwerty_us.json          # QWERTY US physical layout
     azerty.json             # French AZERTY physical layout
@@ -150,9 +185,10 @@ make smoke
 Check the collector status displayed in the top bar.
 
 - `Collector active`: keyboard capture is running.
-- `Collector stopped`: inspect `data/windows_collector.log`.
+- `Collector stopped`: inspect `data/collector.log`.
 - `Collector disabled`: the server was started with `--no-collector`.
 
-Make sure Python is installed on Windows and available as `python.exe` or
-`py.exe`. After updating the project, stop the previous process with `Ctrl+C`
-and run `make dev` again.
+On WSL, make sure Python is installed on Windows and available as `python.exe`
+or `py.exe`. On Linux, install `requirements-linux.txt` and verify that your
+display server allows global keyboard capture. After updating the project, stop
+the previous process with `Ctrl+C` and start it again.

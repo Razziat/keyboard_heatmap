@@ -187,6 +187,10 @@ user32.GetKeyboardState.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
 user32.GetKeyboardState.restype = wintypes.BOOL
 user32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
 user32.GetKeyboardLayout.restype = HKL
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 user32.GetKeyboardLayoutNameW.argtypes = [wintypes.LPWSTR]
 user32.GetKeyboardLayoutNameW.restype = wintypes.BOOL
 user32.ToUnicodeEx.argtypes = [
@@ -199,6 +203,14 @@ user32.ToUnicodeEx.argtypes = [
     wintypes.HKL,
 ]
 user32.ToUnicodeEx.restype = ctypes.c_int
+
+
+def active_keyboard_layout() -> tuple[HKL, str]:
+    window = user32.GetForegroundWindow()
+    thread_id = user32.GetWindowThreadProcessId(window, None) if window else 0
+    layout = user32.GetKeyboardLayout(thread_id)
+    raw_value = ctypes.cast(layout, ctypes.c_void_p).value or 0
+    return layout, f"{raw_value & 0xFFFFFFFF:08X}"
 
 
 def windows_system_info() -> dict[str, str]:
@@ -225,9 +237,9 @@ def windows_system_info() -> dict[str, str]:
     except OSError:
         pass
 
-    layout_name = ctypes.create_unicode_buffer(9)
-    if user32.GetKeyboardLayoutNameW(layout_name):
-        info["keyboard_layout_id"] = layout_name.value
+    _layout, layout_id = active_keyboard_layout()
+    info["keyboard_layout_id"] = layout_id
+    info["platform"] = "windows"
     info["source"] = "windows-registry"
     return info
 
@@ -283,7 +295,7 @@ def active_modifiers(vk_code: int) -> list[str]:
     return modifiers
 
 
-def to_unicode(vk_code: int, scan_code: int, modifiers: list[str]) -> str:
+def to_unicode(vk_code: int, scan_code: int, modifiers: list[str], layout: HKL) -> str:
     # Ctrl shortcuts do not produce text. AltGr is the exception on many layouts.
     if "Ctrl" in modifiers and "AltGr" not in modifiers:
         return ""
@@ -291,7 +303,6 @@ def to_unicode(vk_code: int, scan_code: int, modifiers: list[str]) -> str:
     if not user32.GetKeyboardState(keyboard_state):
         return ""
     buffer = ctypes.create_unicode_buffer(8)
-    layout = user32.GetKeyboardLayout(0)
     result = user32.ToUnicodeEx(
         vk_code,
         scan_code,
@@ -489,7 +500,8 @@ class KeyboardCollector:
         extended = bool(event.flags & LLKHF_EXTENDED)
         name = key_name(vk_code)
         modifiers = active_modifiers(vk_code)
-        char = to_unicode(vk_code, scan_code, modifiers)
+        layout, layout_id = active_keyboard_layout()
+        char = to_unicode(vk_code, scan_code, modifiers, layout)
         payload = {
             "timestamp": time.time(),
             "key_code": vk_code,
@@ -499,6 +511,7 @@ class KeyboardCollector:
             "char": char,
             "modifiers": modifiers,
             "chord": build_chord(modifiers, char, name),
+            "keyboard_layout_id": layout_id,
             "source": "windows-hook",
         }
         try:

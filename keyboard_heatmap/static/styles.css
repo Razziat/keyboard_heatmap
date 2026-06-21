@@ -88,7 +88,7 @@ h3 {
 .commandbar {
   min-height: 72px;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.2fr) auto;
+  grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.1fr) auto;
   align-items: center;
   gap: 20px;
   padding: 10px clamp(16px, 2.4vw, 36px);
@@ -135,6 +135,17 @@ h3 {
 .brand-block p {
   margin-top: 2px;
   font-size: 12px;
+}
+
+.layout-badge {
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .live-status {
