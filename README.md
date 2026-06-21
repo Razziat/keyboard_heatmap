@@ -1,102 +1,158 @@
 # Keyboard Heatmap
 
-Petit logiciel local-first pour mesurer l'utilisation du clavier, afficher une
-heatmap QWERTY US et proposer des pistes d'amelioration de layout.
+Keyboard Heatmap is a local-first application that analyzes how you use your
+keyboard. It displays key usage as a heatmap, learns which keys tend to follow
+each other, and recommends layouts designed around your own typing habits.
 
-## Lancer depuis WSL
+The application runs locally from WSL. The keyboard collector runs on Windows,
+while the web server, SQLite database, statistics, and machine learning models
+run inside the project.
+
+## Features
+
+- Per-key heatmap from cold blue to hot red.
+- Continuous zone heatmap for a broader view of typing activity.
+- N+1 probabilities showing the most likely key after another key.
+- Comparison with existing layouts: QWERTY US, Colemak, Dvorak, and French
+  AZERTY.
+- A personalized layout optimized across direct, Shift, and AltGr layers.
+- Local models that estimate typing speed and error risk.
+- High-confidence correction detection based on this sequence:
+
+  ```text
+  incorrect key -> Backspace -> corrected key
+  ```
+
+- Automatic Windows keyboard layout and laptop model detection when available.
+- Responsive desktop and mobile interface.
+
+## Privacy
+
+Keyboard Heatmap does not store complete words, sentences, or documents.
+
+The collector sends only local keyboard events such as physical key codes,
+produced characters, modifiers, and timestamps. The server aggregates them into
+counts, transition timings, and correction statistics in SQLite.
+
+Everything remains on your machine. No external API or cloud model is used.
+
+## Requirements
+
+- Windows 10 or Windows 11.
+- WSL with Python 3 and `make` installed.
+- Python installed on Windows as `python.exe` or `py.exe` for automatic keyboard
+  collection.
+
+The web interface can still run without Windows Python, but live keyboard
+events will not be collected.
+
+## Run From WSL
+
+Open a WSL terminal and move to the repository:
+
+```bash
+cd /mnt/c/Users/henri/Desktop/heatmap_clavier/keyboard_heatmap
+```
+
+Start the application:
 
 ```bash
 make dev
 ```
 
-Puis ouvrir :
+Then open the following address in your browser:
 
 ```text
 http://localhost:8765
 ```
 
-Si tu veux tester l'interface sans lancer le collector Windows :
+`make dev` automatically:
+
+1. Starts the local Python server.
+2. Creates or migrates the SQLite database.
+3. Launches the Windows keyboard collector when available.
+4. Collects key frequencies, transitions, timings, and corrections.
+5. Trains the local speed and error models.
+6. Recalculates layout recommendations when the interface opens and every
+   60 seconds.
+
+Stop the application with `Ctrl+C`.
+
+## Run Without The Collector
+
+To open the interface without capturing Windows keyboard events:
 
 ```bash
 make dev-no-collector
 ```
 
-## Architecture
+This mode is useful for interface development and testing with demo data.
+
+## Machine Learning And Layout Optimization
+
+The recommendation engine combines:
+
+- character frequencies;
+- key-to-key transition timings;
+- same-finger and same-hand penalties;
+- finger travel and key position effort;
+- Shift and AltGr costs;
+- observed correction rates.
+
+Two local ridge regression models learn expected transition latency and error
+risk. A deterministic genetic algorithm then searches for a personalized layout
+across 47 character positions and three layers.
+
+Until enough data is available, the application uses an ergonomic heuristic.
+Recommendations become more reliable after approximately:
+
+- 5,000 character events;
+- 1,000 measured transitions;
+- 300 detected corrections.
+
+Estimated gains are predictions, not guaranteed speeds. Learning a new layout
+still requires an adaptation period.
+
+## Project Structure
 
 ```text
 keyboard_heatmap/
-  keyboard_heatmap/          # serveur local, stockage, stats
-    static/                  # dashboard web
+  keyboard_heatmap/
+    server.py               # Local HTTP server and API
+    storage.py              # SQLite aggregation and correction detection
+    learning.py             # Local ridge regression models
+    optimizer.py            # Ergonomic scoring and genetic optimization
+    static/                 # HTML, CSS, and JavaScript interface
   collectors/
-    windows_collector.py     # hook clavier Windows, lance depuis WSL
+    windows_collector.py    # Windows low-level keyboard hook
   layouts/
-    qwerty_us.json           # clavier physique affiche par l'UI par defaut
-    azerty.json              # layout garde pour comparaison future
+    qwerty_us.json          # QWERTY US physical layout
+    azerty.json             # French AZERTY physical layout
+  scripts/
+    smoke_test.py           # Storage and optimizer smoke test
+    server_smoke_test.py    # HTTP API smoke test
   data/
-    keyboard_heatmap.sqlite  # cree automatiquement, ignore par git
+    keyboard_heatmap.sqlite # Generated local database, ignored by Git
 ```
 
-Le serveur ne stocke pas le texte tape. Il agrege les evenements par minute :
-touche physique, caractere produit, modifiers et profil actif.
+## Tests
 
-## Profils
-
-Les profils disponibles par defaut :
-
-- `default`
-- `dev`
-- `text`
-- `terminal`
-- `gaming`
-
-Le dashboard permet de changer le profil actif. Le collector envoie les
-evenements au serveur, qui les classe dans le profil courant.
-
-## Heatmap et transitions
-
-La heatmap a deux modes :
-
-- `Touches` : chaque touche recoit sa propre couleur.
-- `Zones` : une couche continue diffuse les points chauds autour des touches,
-  comme une carte de chaleur sportive.
-
-Tu peux aussi cliquer sur une touche pour explorer les probabilites `N+1`.
-L'outil affiche alors les touches les plus probables juste apres celle
-selectionnee, et le clavier se recolore selon ces probabilites.
-
-Les transitions sont agregees localement sous la forme :
-
-```text
-touche_actuelle -> touche_suivante -> compteur
-```
-
-Une transition est prise en compte uniquement si les deux frappes sont proches
-dans le temps, afin d'eviter de relier deux actions sans rapport.
-
-## Collector Windows
-
-Le script principal se lance depuis WSL. Quand il detecte WSL, il tente de
-demarrer automatiquement `collectors/windows_collector.py` avec Python Windows
-via `py.exe` ou `python.exe`.
-
-Si Python Windows n'est pas installe, le serveur et l'UI marchent quand meme.
-Tu peux alors installer Python cote Windows ou lancer sans collector avec :
+Run the smoke tests from WSL:
 
 ```bash
-make dev-no-collector
+make smoke
 ```
 
-## Si la heatmap reste a zero
+## Troubleshooting
 
-Le dashboard affiche maintenant le statut du collector sous le titre.
+### The heatmap stays at zero
 
-- `Collector actif` : la capture clavier tourne.
-- `Collector arrete` : regarde `data/windows_collector.log`.
-- `Collector desactive` : l'app a ete lancee avec `--no-collector`.
+Check the collector status displayed in the top bar.
 
-Apres une mise a jour du code, pense a arreter l'ancien serveur avec `Ctrl+C`,
-puis relance :
+- `Collector active`: keyboard capture is running.
+- `Collector stopped`: inspect `data/windows_collector.log`.
+- `Collector disabled`: the server was started with `--no-collector`.
 
-```bash
-make dev
-```
+Make sure Python is installed on Windows and available as `python.exe` or
+`py.exe`. After updating the project, stop the previous process with `Ctrl+C`
+and run `make dev` again.

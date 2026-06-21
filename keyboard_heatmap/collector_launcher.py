@@ -29,6 +29,7 @@ def launch_windows_collector(
         collector_arg = str(collector_path)
 
     health_endpoint = endpoint.replace("/api/events", "/api/health")
+    system_info_endpoint = endpoint.replace("/api/events", "/api/system-info")
     candidates = (["python.exe"], ["py.exe", "-3"])
     log_path.parent.mkdir(parents=True, exist_ok=True)
     for candidate in candidates:
@@ -39,8 +40,8 @@ def launch_windows_collector(
             endpoint,
             "--health-endpoint",
             health_endpoint,
-            "--profile",
-            "active",
+            "--system-info-endpoint",
+            system_info_endpoint,
         ]
         log_file = log_path.open("a", encoding="utf-8")
         log_file.write(f"\n--- starting collector: {' '.join(command)} ---\n")

@@ -3,6 +3,27 @@
   "name": "QWERTY US",
   "rows": [
     {
+      "variant": "function",
+      "keys": [
+        { "code": "1", "label": "Esc" },
+        { "spacer": true, "width": 0.55 },
+        { "code": "59", "label": "F1" },
+        { "code": "60", "label": "F2" },
+        { "code": "61", "label": "F3" },
+        { "code": "62", "label": "F4" },
+        { "spacer": true, "width": 0.4 },
+        { "code": "63", "label": "F5" },
+        { "code": "64", "label": "F6" },
+        { "code": "65", "label": "F7" },
+        { "code": "66", "label": "F8" },
+        { "spacer": true, "width": 0.4 },
+        { "code": "67", "label": "F9" },
+        { "code": "68", "label": "F10" },
+        { "code": "87", "label": "F11" },
+        { "code": "88", "label": "F12" }
+      ]
+    },
+    {
       "keys": [
         { "code": "41", "label": "`\n~" },
         { "code": "2", "label": "1\n!" },

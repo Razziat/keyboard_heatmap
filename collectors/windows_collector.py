@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import winreg
 from ctypes import wintypes
 from collections.abc import Callable
 
@@ -186,6 +187,8 @@ user32.GetKeyboardState.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
 user32.GetKeyboardState.restype = wintypes.BOOL
 user32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
 user32.GetKeyboardLayout.restype = HKL
+user32.GetKeyboardLayoutNameW.argtypes = [wintypes.LPWSTR]
+user32.GetKeyboardLayoutNameW.restype = wintypes.BOOL
 user32.ToUnicodeEx.argtypes = [
     wintypes.UINT,
     wintypes.UINT,
@@ -196,6 +199,37 @@ user32.ToUnicodeEx.argtypes = [
     wintypes.HKL,
 ]
 user32.ToUnicodeEx.restype = ctypes.c_int
+
+
+def windows_system_info() -> dict[str, str]:
+    registry_names = {
+        "manufacturer": "SystemManufacturer",
+        "model": "SystemProductName",
+        "family": "SystemFamily",
+        "sku": "SystemSKU",
+    }
+    info: dict[str, str] = {}
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\BIOS",
+        ) as key:
+            for field, value_name in registry_names.items():
+                try:
+                    value, _value_type = winreg.QueryValueEx(key, value_name)
+                except OSError:
+                    continue
+                text = str(value).strip()
+                if text:
+                    info[field] = text
+    except OSError:
+        pass
+
+    layout_name = ctypes.create_unicode_buffer(9)
+    if user32.GetKeyboardLayoutNameW(layout_name):
+        info["keyboard_layout_id"] = layout_name.value
+    info["source"] = "windows-registry"
+    return info
 
 
 def is_down(vk_code: int) -> bool:
@@ -328,6 +362,35 @@ class Sender(threading.Thread):
         self.pending = self.pending[100:]
 
 
+class SystemInfoReporter(threading.Thread):
+    def __init__(
+        self,
+        endpoint: str,
+        payload: dict[str, str],
+        stop_event: threading.Event,
+    ):
+        super().__init__(daemon=True)
+        self.endpoint = endpoint
+        self.payload = payload
+        self.stop_event = stop_event
+
+    def run(self) -> None:
+        body = json.dumps(self.payload).encode("utf-8")
+        while not self.stop_event.is_set():
+            request = urllib.request.Request(
+                self.endpoint,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(request, timeout=1.0).read()
+            except (urllib.error.URLError, TimeoutError, OSError):
+                self.stop_event.wait(1.0)
+                continue
+            return
+
+
 class HealthMonitor(threading.Thread):
     def __init__(
         self,
@@ -360,14 +423,26 @@ class HealthMonitor(threading.Thread):
 
 
 class KeyboardCollector:
-    def __init__(self, endpoint: str, health_endpoint: str, profile: str, ignore_injected: bool):
+    def __init__(
+        self,
+        endpoint: str,
+        health_endpoint: str,
+        system_info_endpoint: str,
+        ignore_injected: bool,
+    ):
         self.endpoint = endpoint
         self.health_endpoint = health_endpoint
-        self.profile = profile
+        self.system_info_endpoint = system_info_endpoint
         self.ignore_injected = ignore_injected
         self.events: "queue.Queue[dict]" = queue.Queue(maxsize=5000)
         self.stop_event = threading.Event()
         self.sender = Sender(endpoint, self.events, self.stop_event)
+        self.system_info = windows_system_info()
+        self.system_info_reporter = SystemInfoReporter(
+            system_info_endpoint,
+            self.system_info,
+            self.stop_event,
+        )
         self.monitor = HealthMonitor(health_endpoint, self.stop_event, self.stop)
         self.hook: HHOOK | None = None
         self.callback = LowLevelKeyboardProc(self._hook_proc)
@@ -375,6 +450,7 @@ class KeyboardCollector:
 
     def start(self) -> None:
         self.sender.start()
+        self.system_info_reporter.start()
         self.monitor.start()
         module = kernel32.GetModuleHandleW(None)
         self.hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self.callback, module, 0)
@@ -416,7 +492,6 @@ class KeyboardCollector:
         char = to_unicode(vk_code, scan_code, modifiers)
         payload = {
             "timestamp": time.time(),
-            "profile": self.profile,
             "key_code": vk_code,
             "scan_code": scan_code,
             "physical_code": f"E{scan_code}" if extended else str(scan_code),
@@ -445,24 +520,33 @@ def parse_args() -> argparse.Namespace:
         help="Local server health endpoint used to stop when the server is gone",
     )
     parser.add_argument(
-        "--profile",
-        default="active",
-        help="Profile sent with events. 'active' lets the server choose.",
+        "--system-info-endpoint",
+        default="http://127.0.0.1:8765/api/system-info",
+        help="Local server endpoint receiving detected Windows hardware information",
     )
     parser.add_argument(
         "--include-injected",
         action="store_true",
         help="Also count injected/synthetic key events.",
     )
+    parser.add_argument(
+        "--print-system-info",
+        action="store_true",
+        help="Print detected Windows hardware information and exit.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if args.print_system_info:
+        print(json.dumps(windows_system_info(), ensure_ascii=False))
+        return 0
+
     collector = KeyboardCollector(
         endpoint=args.endpoint,
         health_endpoint=args.health_endpoint,
-        profile=args.profile,
+        system_info_endpoint=args.system_info_endpoint,
         ignore_injected=not args.include_injected,
     )
 
@@ -471,7 +555,9 @@ def main() -> int:
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+    detected_model = collector.system_info.get("model", "unknown model")
     print(f"Keyboard collector sending to {args.endpoint}", flush=True)
+    print(f"Detected Windows device: {detected_model}", flush=True)
     collector.start()
     return 0
 

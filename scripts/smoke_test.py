@@ -15,13 +15,21 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as directory:
         store = KeyboardStore(Path(directory) / "heatmap.sqlite")
         store.initialize()
-        store.set_current_profile("dev")
+        stored_system = store.set_system_info(
+            {
+                "manufacturer": "HP",
+                "model": "HP ProBook Test",
+                "keyboard_layout_id": "00000409",
+                "source": "windows-registry",
+            }
+        )
+        assert stored_system["manufacturer"] == "HP"
+        assert store.get_system_info()["model"] == "HP ProBook Test"
         now = time.time()
         inserted = store.record_events(
             [
                 {
                     "timestamp": now,
-                    "profile": "active",
                     "physical_code": "26",
                     "scan_code": 26,
                     "key_code": 219,
@@ -32,7 +40,6 @@ def main() -> int:
                 },
                 {
                     "timestamp": now + 0.1,
-                    "profile": "active",
                     "physical_code": "57",
                     "scan_code": 57,
                     "key_code": 32,
@@ -42,7 +49,6 @@ def main() -> int:
                 },
                 {
                     "timestamp": now + 0.2,
-                    "profile": "active",
                     "physical_code": "16",
                     "scan_code": 16,
                     "key_code": 81,
@@ -51,7 +57,6 @@ def main() -> int:
                 },
                 {
                     "timestamp": now + 0.35,
-                    "profile": "active",
                     "physical_code": "22",
                     "scan_code": 22,
                     "key_code": 85,
@@ -61,14 +66,59 @@ def main() -> int:
             ]
         )
         assert inserted == 4
-        stats = store.stats(profile="dev")
-        assert stats["summary"]["total_events"] == 10
+        correction_inserted = store.record_events(
+            [
+                {
+                    "timestamp": now + 0.5,
+                    "physical_code": "45",
+                    "scan_code": 45,
+                    "key_code": 88,
+                    "key_name": "X",
+                    "char": "x",
+                },
+                {
+                    "timestamp": now + 0.65,
+                    "physical_code": "14",
+                    "scan_code": 14,
+                    "key_code": 8,
+                    "key_name": "Backspace",
+                    "char": "",
+                },
+                {
+                    "timestamp": now + 0.82,
+                    "physical_code": "46",
+                    "scan_code": 46,
+                    "key_code": 67,
+                    "key_name": "C",
+                    "char": "c",
+                },
+            ]
+        )
+        assert correction_inserted == 3
+        stats = store.stats()
+        assert stats["summary"]["total_events"] == 13
         assert stats["keys"][0]["physical_code"] == "26"
         assert stats["chars"][0]["char"] == "{"
-        transitions = store.transitions(profile="dev", from_key="16")
+        transitions = store.transitions(from_key="16")
         assert transitions["transitions"][0]["to_physical_code"] == "22"
         assert transitions["transitions"][0]["probability"] == 1
         assert stats["recommendations"]
+        layouts = store.layout_recommendations()
+        assert layouts["status"] == "collecting"
+        assert layouts["sample"]["correction_events"] == 1
+        assert layouts["sample"]["timing_events"] >= 2
+        assert layouts["existing"]["rows"]
+        assert [len(row) for row in layouts["custom"]["rows"]] == [13, 13, 11, 10]
+        assert [len(row) for row in layouts["custom"]["shift_rows"]] == [13, 13, 11, 10]
+        displayed_symbols = {
+            key
+            for layer in (layouts["custom"]["rows"], layouts["custom"]["shift_rows"])
+            for row in layer
+            for key in row
+        }
+        assert "[" in displayed_symbols
+        assert not any(symbol.startswith("__empty_") for symbol in displayed_symbols)
+        assert layouts == store.layout_recommendations()
     print("smoke test ok")
     return 0
 

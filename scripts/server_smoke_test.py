@@ -20,7 +20,7 @@ def request_json(url: str, method: str = "GET", payload: dict | None = None) -> 
         headers={"Content-Type": "application/json"},
         method=method,
     )
-    with urllib.request.urlopen(request, timeout=2) as response:
+    with urllib.request.urlopen(request, timeout=15) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -61,13 +61,59 @@ def main() -> int:
             wait_until_ready(base_url)
             layout = request_json(f"{base_url}/api/layouts/current")
             assert layout["id"] == "qwerty-us"
+            function_row = layout["rows"][0]
+            assert function_row["variant"] == "function"
+            function_codes = [
+                key["code"]
+                for key in function_row["keys"]
+                if "code" in key
+            ]
+            assert function_codes == [
+                "1", "59", "60", "61", "62", "63", "64",
+                "65", "66", "67", "68", "87", "88",
+            ]
+            system_info_response = request_json(
+                f"{base_url}/api/system-info",
+                method="POST",
+                payload={
+                    "manufacturer": "HP",
+                    "model": "HP ProBook Test",
+                    "keyboard_layout_id": "00000409",
+                    "source": "windows-registry",
+                },
+            )
+            assert system_info_response["system_info"]["manufacturer"] == "HP"
+            system_info = request_json(f"{base_url}/api/system-info")
+            assert system_info["model"] == "HP ProBook Test"
+            collector_status = request_json(f"{base_url}/api/collector-status")
+            assert collector_status["system_info"]["keyboard_layout_id"] == "00000409"
             request_json(f"{base_url}/api/demo-data", method="POST", payload={})
-            stats = request_json(f"{base_url}/api/stats?profile=dev")
+            stats = request_json(f"{base_url}/api/stats")
             assert stats["summary"]["total_events"] > 0
             assert stats["transition_summary"]["total_transitions"] > 0
-            transitions = request_json(f"{base_url}/api/transitions?profile=dev&from=57")
+            transitions = request_json(f"{base_url}/api/transitions?from=57")
             assert transitions["transitions"]
+            grouped = request_json(f"{base_url}/api/transitions")
+            assert grouped["by_from"]
+            assert len(grouped["by_from"][0]["next"]) <= 5
+            top_combo_totals = [
+                group["next"][0]["total"]
+                for group in grouped["by_from"]
+                if group["next"]
+            ]
+            assert top_combo_totals == sorted(top_combo_totals, reverse=True)
             assert stats["recommendations"]
+            layouts = request_json(f"{base_url}/api/layout-recommendations")
+            assert layouts["status"] == "collecting"
+            assert layouts["method"]["latency_model"] == "trained"
+            assert layouts["method"]["error_model"] == "trained"
+            assert layouts["sample"]["correction_events"] >= 300
+            assert layouts["existing"]["id"] in {
+                "qwerty-us", "colemak", "dvorak", "azerty-fr",
+            }
+            assert [len(row) for row in layouts["custom"]["rows"]] == [13, 13, 11, 10]
+            assert [len(row) for row in layouts["custom"]["shift_rows"]] == [13, 13, 11, 10]
+            assert layouts["custom"]["estimated_wpm"] > 0
         finally:
             process.terminate()
             try:

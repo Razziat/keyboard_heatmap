@@ -17,7 +17,6 @@ from .config import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     LAYOUTS_DIR,
-    PROFILES,
     PROJECT_ROOT,
 )
 from .storage import KeyboardStore
@@ -40,25 +39,22 @@ class HeatmapRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/health":
             self.send_json({"ok": True})
             return
-        if parsed.path == "/api/profiles":
-            self.send_json({"profiles": PROFILES})
-            return
-        if parsed.path == "/api/current-profile":
-            self.send_json({"profile": self.store.get_current_profile()})
-            return
         if parsed.path == "/api/collector-status":
             self.send_json(self.collector_status())
             return
+        if parsed.path == "/api/system-info":
+            self.send_json(self.store.get_system_info())
+            return
         if parsed.path == "/api/stats":
-            query = parse_qs(parsed.query)
-            profile = query.get("profile", ["all"])[0]
-            self.send_json(self.store.stats(profile=profile))
+            self.send_json(self.store.stats())
             return
         if parsed.path == "/api/transitions":
             query = parse_qs(parsed.query)
-            profile = query.get("profile", ["all"])[0]
             from_key = query.get("from", [None])[0]
-            self.send_json(self.store.transitions(profile=profile, from_key=from_key))
+            self.send_json(self.store.transitions(from_key=from_key))
+            return
+        if parsed.path == "/api/layout-recommendations":
+            self.send_json(self.store.layout_recommendations())
             return
         if parsed.path == "/api/layouts/azerty":
             self.serve_file(LAYOUTS_DIR / "azerty.json", content_type="application/json")
@@ -86,11 +82,10 @@ class HeatmapRequestHandler(BaseHTTPRequestHandler):
             inserted = self.store.record_events(events)
             self.send_json({"ok": True, "events": inserted})
             return
-        if parsed.path == "/api/current-profile":
+        if parsed.path == "/api/system-info":
             payload = self.read_json()
-            profile = payload.get("profile", "default") if isinstance(payload, dict) else "default"
-            self.store.set_current_profile(profile)
-            self.send_json({"ok": True, "profile": self.store.get_current_profile()})
+            system_info = self.store.set_system_info(payload)
+            self.send_json({"ok": True, "system_info": system_info})
             return
         if parsed.path == "/api/demo-data":
             self.store.seed_demo_data()
@@ -129,6 +124,7 @@ class HeatmapRequestHandler(BaseHTTPRequestHandler):
             "running": running,
             "pid": process.pid if process else None,
             "exit_code": exit_code,
+            "system_info": self.store.get_system_info(),
             "log_tail": self.read_collector_log_tail(),
         }
 

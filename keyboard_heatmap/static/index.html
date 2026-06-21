@@ -7,88 +7,195 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div>
-        <h1>Keyboard Heatmap</h1>
-        <p>Stats locales, heatmap QWERTY US et pistes de layout.</p>
-        <p id="collector-status" class="collector-status muted">Collector...</p>
+    <header class="commandbar">
+      <div class="brand-block">
+        <span class="brand-mark" aria-hidden="true">KH</span>
+        <div>
+          <h1>Keyboard Heatmap</h1>
+          <p>Analyse locale de tes habitudes de frappe</p>
+        </div>
       </div>
-      <div class="actions">
-        <button id="refresh">Actualiser</button>
-        <button id="demo">Demo</button>
-        <button id="reset" class="danger">Reset</button>
+
+      <div class="live-status">
+        <div class="status-line">
+          <span id="collector-dot" class="status-dot" aria-hidden="true"></span>
+          <strong id="collector-status">Collector...</strong>
+        </div>
+        <p id="system-info">Materiel en attente de detection...</p>
+        <p id="last-updated">Derniere actualisation : --</p>
+      </div>
+
+      <div class="actions" aria-label="Actions globales">
+        <button id="refresh" class="icon-button" type="button" title="Actualiser" aria-label="Actualiser">&#8635;</button>
+        <button id="demo" type="button">Donnees demo</button>
+        <button id="reset" class="danger" type="button">Reinitialiser</button>
       </div>
     </header>
 
     <main>
-      <section class="controls">
-        <div>
-          <h2>Filtrer</h2>
-          <div id="profile-filter" class="chips"></div>
-        </div>
-        <div>
-          <h2>Profil actif</h2>
-          <div id="active-profile" class="chips"></div>
-        </div>
-      </section>
-
-      <section class="metrics" aria-label="Resume">
+      <section class="metrics-strip" aria-label="Resume statistique">
         <article>
           <span>Frappes</span>
           <strong id="total-events">0</strong>
         </article>
         <article>
-          <span>Touches</span>
+          <span>Touches utilisees</span>
           <strong id="distinct-keys">0</strong>
         </article>
         <article>
           <span>Caracteres</span>
           <strong id="distinct-chars">0</strong>
         </article>
+        <article class="context-metric">
+          <span>Periode</span>
+          <strong id="period-label">Depuis l'activation</strong>
+        </article>
+        <article class="context-metric">
+          <span>Disposition</span>
+          <strong id="layout-label">QWERTY US</strong>
+        </article>
       </section>
 
-      <section class="heatmap-section">
-        <div class="section-heading">
-          <div>
-            <h2>Heatmap clavier</h2>
-            <p id="heatmap-caption">Blanc si inutilisee, bleu si peu utilisee, rouge si tres utilisee.</p>
-          </div>
-          <div class="segmented-control" aria-label="Mode heatmap">
-            <button id="mode-keys" class="active" type="button">Touches</button>
-            <button id="mode-zones" type="button">Zones</button>
-          </div>
-        </div>
-        <div id="keyboard-shell" class="keyboard-shell">
-          <canvas id="heatmap-canvas" class="heatmap-canvas" aria-hidden="true"></canvas>
-          <div id="keyboard" class="keyboard" aria-label="Heatmap clavier QWERTY US"></div>
-        </div>
-      </section>
+      <div class="workspace">
+        <section id="keyboard-workspace" class="primary-workspace">
+          <div class="visualization-toolbar">
+            <div>
+              <div class="title-row">
+                <h2>Heatmap du clavier</h2>
+              </div>
+              <p id="heatmap-caption">Blanc si inutilisee, bleu si peu utilisee, rouge si tres utilisee.</p>
+            </div>
 
-      <section class="insights">
-        <article>
-          <h2>Caracteres</h2>
-          <ul id="top-chars" class="ranked-list"></ul>
-        </article>
-        <article>
-          <h2>Combinaisons</h2>
-          <ul id="top-chords" class="ranked-list"></ul>
-        </article>
-        <article>
-          <div class="panel-heading">
-            <h2>Touche suivante N+1</h2>
-            <button id="clear-selection" class="link-button" type="button">Frequence globale</button>
+            <div class="visualization-controls">
+              <div class="segmented-control" aria-label="Mode heatmap">
+                <button id="mode-keys" class="active" type="button">Touches</button>
+                <button id="mode-zones" type="button">Zones</button>
+              </div>
+              <label class="value-toggle">
+                <input id="show-values" type="checkbox" checked />
+                <span>Valeurs</span>
+              </label>
+              <button id="inspect-keyboard" class="inspect-button" type="button">Inspecter</button>
+              <button id="close-inspection" class="icon-button close-inspection" type="button" aria-label="Fermer l'inspection">&#215;</button>
+            </div>
           </div>
-          <p id="transition-help" class="panel-help">Clique sur une touche pour voir les touches les plus probables juste apres.</p>
-          <ul id="next-keys" class="ranked-list"></ul>
-        </article>
-        <article>
-          <h2>Recommandations</h2>
-          <ul id="recommendations" class="ranked-list recommendations"></ul>
-        </article>
-      </section>
+
+          <div class="thermal-legend" aria-label="Echelle thermique">
+            <span>Peu utilisee</span>
+            <div class="thermal-scale" aria-hidden="true"></div>
+            <span>Tres utilisee</span>
+            <span class="unused-key"><i aria-hidden="true"></i> Non utilisee</span>
+          </div>
+
+          <div id="keyboard-shell" class="keyboard-shell">
+            <div id="keyboard-stage" class="keyboard-stage">
+              <canvas id="heatmap-canvas" class="heatmap-canvas" aria-hidden="true"></canvas>
+              <div id="keyboard" class="keyboard" aria-label="Heatmap clavier QWERTY US"></div>
+            </div>
+          </div>
+
+          <div id="selection-toolbar" class="selection-toolbar" hidden>
+            <button id="previous-key" type="button" aria-label="Touche precedente">&#8592;</button>
+            <span id="selection-label">Touche selectionnee</span>
+            <button id="next-key" type="button" aria-label="Touche suivante">&#8594;</button>
+            <button id="clear-selection" class="link-button" type="button">Effacer</button>
+          </div>
+
+          <div class="support-grid">
+            <section>
+              <div class="support-heading">
+                <h3>Caracteres</h3>
+                <button class="text-action" data-open-panel="rankings" type="button">Voir tout</button>
+              </div>
+              <ul id="top-chars" class="compact-list"></ul>
+            </section>
+            <section>
+              <div class="support-heading">
+                <h3>Combinaisons</h3>
+                <button class="text-action" data-open-panel="rankings" type="button">Voir tout</button>
+              </div>
+              <ul id="top-chords" class="compact-list"></ul>
+            </section>
+            <section>
+              <div class="support-heading">
+                <h3>Zones de frappe</h3>
+              </div>
+              <ul id="zone-summary" class="zone-summary"></ul>
+            </section>
+          </div>
+        </section>
+
+        <aside id="analysis" class="analysis-rail" aria-label="Analyses detaillees">
+          <div class="rail-tabs" role="tablist" aria-label="Analyses">
+            <button class="active" data-panel="transitions" type="button" role="tab" aria-selected="true">N+1</button>
+            <button data-panel="layouts" type="button" role="tab" aria-selected="false">Dispositions</button>
+            <button data-panel="rankings" type="button" role="tab" aria-selected="false">Classements</button>
+            <button data-panel="actions" type="button" role="tab" aria-selected="false">Actions</button>
+          </div>
+
+          <section id="panel-transitions" class="rail-panel active" data-panel-content="transitions">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">Prediction</span>
+                <h2>Touche suivante N+1</h2>
+              </div>
+              <button id="toggle-transition-detail" class="link-button" type="button">Vue detaillee</button>
+            </div>
+            <p id="transition-help" class="panel-help">Les combos les plus frequents apparaissent ici.</p>
+            <div id="transition-picker" class="key-picker" hidden>
+              <button id="capture-key" class="capture-key" type="button">Choisir une touche</button>
+              <span id="selected-key-label">Aucune touche choisie</span>
+            </div>
+            <ol id="next-keys" class="probability-list"></ol>
+
+            <div class="panel-subsection">
+              <div class="support-heading">
+                <h3>Priorites</h3>
+                <button class="text-action" data-open-panel="actions" type="button">Toutes</button>
+              </div>
+              <ul id="recommendations-preview" class="recommendation-list compact"></ul>
+            </div>
+          </section>
+
+          <section id="panel-layouts" class="rail-panel" data-panel-content="layouts" hidden>
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">Optimisation locale</span>
+                <h2>Dispositions proposees</h2>
+              </div>
+              <button id="recalculate-layouts" class="link-button" type="button">Recalculer</button>
+            </div>
+            <p id="layout-model-status" class="panel-help">Analyse de tes habitudes en cours...</p>
+            <div id="layout-results" class="layout-results" aria-live="polite"></div>
+            <p id="layout-method-note" class="method-note"></p>
+          </section>
+
+          <section id="panel-rankings" class="rail-panel" data-panel-content="rankings" hidden>
+            <span class="eyebrow">Frequences</span>
+            <h2>Classements</h2>
+            <h3>Caracteres</h3>
+            <ul id="ranking-chars" class="ranked-list"></ul>
+            <h3>Combinaisons</h3>
+            <ul id="ranking-chords" class="ranked-list"></ul>
+          </section>
+
+          <section id="panel-actions" class="rail-panel" data-panel-content="actions" hidden>
+            <span class="eyebrow">Optimisation</span>
+            <h2>Actions recommandees</h2>
+            <p class="panel-help">Les pistes sont classees selon leur impact potentiel sur tes habitudes actuelles.</p>
+            <ul id="recommendations" class="recommendation-list"></ul>
+          </section>
+        </aside>
+      </div>
 
       <p id="app-error" class="error" role="alert"></p>
     </main>
+
+    <nav class="mobile-nav" aria-label="Navigation mobile">
+      <button class="active" data-scroll-target="keyboard-workspace" type="button">Clavier</button>
+      <button data-scroll-target="analysis" type="button">Analyses</button>
+      <button data-open-layouts type="button">Dispositions</button>
+    </nav>
 
     <script src="/static/app.js"></script>
   </body>
